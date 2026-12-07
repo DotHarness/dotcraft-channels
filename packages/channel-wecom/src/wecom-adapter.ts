@@ -111,7 +111,7 @@ export class WeComAdapter extends ModuleChannelAdapter<WeComConfig> {
   private approvalTimeoutMs = 60_000;
 
   constructor() {
-    super("wecom", "dotcraft-wecom", "0.1.0", [
+    super("wecom", "dotcraft-wecom", "0.2.0", [
       "item/reasoning/delta",
       "subagent/progress",
       "item/usage/delta",

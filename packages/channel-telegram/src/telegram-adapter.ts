@@ -122,7 +122,7 @@ export class TelegramAdapter extends ModuleChannelAdapter<TelegramConfig> {
   private pollTimeoutSeconds = 30;
 
   constructor() {
-    super("telegram", "dotcraft-telegram", "0.1.0", [
+    super("telegram", "dotcraft-telegram", "0.2.0", [
       "item/reasoning/delta",
       "subagent/progress",
       "item/usage/delta",

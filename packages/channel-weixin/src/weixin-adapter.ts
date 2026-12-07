@@ -119,7 +119,7 @@ export class WeixinAdapter extends ModuleChannelAdapter<WeixinConfig> {
   >();
 
   constructor() {
-    super("weixin", "dotcraft-weixin", "0.1.0", [
+    super("weixin", "dotcraft-weixin", "0.2.0", [
       "item/reasoning/delta",
       "subagent/progress",
       "item/usage/delta",
