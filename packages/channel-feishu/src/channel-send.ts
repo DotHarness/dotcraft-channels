@@ -1,6 +1,6 @@
 import type { ChannelDeliveryCapabilities } from "@dotcraft/channel";
 
-import { sendReplyCards } from "./card-sender.js";
+import { sendReplyCards, type SentReplyCard } from "./card-sender.js";
 import { FEISHU_HISTORY_MAX_MESSAGES } from "./feishu-history.js";
 import { parseConversationTarget } from "./conversation-target.js";
 import { errorMessage, logError, logInfo, shortId } from "./logging.js";
@@ -20,10 +20,15 @@ export class FeishuChannelSender {
       router: FeishuOutboundRouter;
       media: Pick<FeishuMediaDelivery, "send">;
       cardTitle: () => string;
+      onReplyDelivered?: (target: string, last: SentReplyCard, metadata: Record<string, unknown>) => void;
     },
   ) {}
 
-  async send(target: string, message: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async send(
+    target: string,
+    message: Record<string, unknown>,
+    metadata: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
     if (!parseConversationTarget(target)) {
       return {
         delivered: false,
@@ -34,10 +39,10 @@ export class FeishuChannelSender {
     if (String(message.kind ?? "") !== "text") {
       return await this.options.media.send(target, message);
     }
-    return await this.sendText(target, String(message.text ?? ""));
+    return await this.sendText(target, String(message.text ?? ""), metadata);
   }
 
-  async sendText(target: string, text: string): Promise<Record<string, unknown>> {
+  async sendText(target: string, text: string, metadata: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     logInfo("outbound.deliver.start", {
       target: shortId(target),
       contentChars: text.length,
@@ -50,6 +55,7 @@ export class FeishuChannelSender {
       logInfo("outbound.deliver.success", {
         target: shortId(target),
       });
+      this.options.onReplyDelivered?.(target, sent[sent.length - 1], metadata);
       return { delivered: true, remoteMessageId: sent[0].messageId };
     } catch (error) {
       logError("outbound.deliver.failed", {

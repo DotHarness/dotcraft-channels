@@ -110,3 +110,37 @@ test("consumeTurnStream isolates hook failures and reports cancellation and lost
   assert.deepEqual(disconnected, { status: "disconnected" });
   assert.deepEqual(errors, ["onActivity", "onActivity"]);
 });
+
+test("consumeTurnStream reports the Turn's final usage", async () => {
+  const { handlers } = recorder();
+  const outcome = await consumeTurnStream(events([
+    {
+      method: "turn/completed",
+      params: {
+        turn: {
+          tokenUsage: {
+            model: "example-model",
+            reasoningEffort: "xhigh",
+            inputTokens: 1000,
+            cachedInputTokens: 980,
+            cacheHitRate: 0.98,
+            costUsd: 0.08,
+            outputTokens: 12,
+          },
+        },
+      },
+    },
+  ]), turn, handlers);
+
+  assert.deepEqual(outcome, {
+    status: "completed",
+    usage: {
+      model: "example-model",
+      reasoningEffort: "xhigh",
+      inputTokens: 1000,
+      cachedInputTokens: 980,
+      cacheHitRate: 0.98,
+      costUsd: 0.08,
+    },
+  });
+});

@@ -28,7 +28,6 @@ import {
   type ChannelHistoryReadRequest,
   type ChannelTurn,
   type ChannelTurnOutcome,
-  type TurnItemActivity,
   type ModuleError,
   type UserInputResponse,
   type WorkspaceContext,
@@ -75,10 +74,9 @@ import {
   type FeishuDeviceAuthorization,
 } from "./feishu-user-identity.js";
 import { FeishuHistory } from "./feishu-history.js";
-import { FeishuLoadingIcon } from "./loading-icon.js";
 import { FeishuMediaDelivery } from "./media-delivery.js";
 import { FeishuOutboundRouter } from "./outbound-router.js";
-import { FeishuStatusCards } from "./status-card.js";
+import { FeishuTurnMarks } from "./turn-marks.js";
 import {
   FeishuCliTool,
   getFeishuCliRuntimeAdditionalContext,
@@ -140,20 +138,22 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
   private cliTool: FeishuCliTool | undefined;
   private userIdentity: FeishuUserIdentity | undefined;
   private eventAbortController: AbortController | undefined;
-  private loadingIcon: FeishuLoadingIcon | undefined;
   private readonly router = new FeishuOutboundRouter(() => this.getFeishuClient());
   private readonly media = new FeishuMediaDelivery(this.router);
+  private readonly turnMarks: FeishuTurnMarks = new FeishuTurnMarks({
+    addReaction: (messageId, emojiType) => this.getFeishuClient().addMessageReaction(messageId, emojiType),
+    removeReaction: (messageId, reactionId) => this.getFeishuClient().removeMessageReaction(messageId, reactionId),
+    updateCard: (messageId, card) => updateCard(this.getFeishuClient(), messageId, card),
+    readContext: (threadId) => this.readContextOccupancy(threadId),
+    footerEnabled: () => this.loadedConfig?.feishu.replyFooter !== false,
+  });
   private readonly sender = new FeishuChannelSender({
     router: this.router,
     media: this.media,
     cardTitle: () => this.cardTitle,
+    onReplyDelivered: (target, last, metadata) => this.turnMarks.noteReply(target, last, metadata),
   });
   private readonly threadContextMap = new Map<string, string>();
-  private readonly statusCards = new FeishuStatusCards({
-    sendCard: (target, card) => this.router.sendCard(target, card),
-    updateCard: (messageId, card) => updateCard(this.getFeishuClient(), messageId, card),
-    loadingIconImgKey: () => this.loadingIcon?.imgKey() ?? Promise.resolve(undefined),
-  });
   private readonly approvals = new FeishuApprovalCards({
     sendCard: (target, card) => this.router.sendCard(target, card),
     updateCard: (messageId, card) => updateCard(this.getFeishuClient(), messageId, card),
@@ -220,7 +220,6 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
       config.feishu.groupContextMessages ?? 0,
     );
     const stateDir = resolveModuleStatePath(context);
-    this.loadingIcon = new FeishuLoadingIcon(this.feishu, { stateDir });
     const userIdentity = new FeishuUserIdentity({
       appId: config.feishu.appId,
       appSecret: config.feishu.appSecret,
@@ -266,7 +265,7 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
     this.eventAbortController?.abort();
     this.eventAbortController = undefined;
     this.feishu?.stopEventStream();
-    await this.statusCards.stopAll();
+    await this.turnMarks.stopAll();
     await super.stop();
   }
 
@@ -329,9 +328,9 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
   protected override async onSend(
     target: string,
     message: Record<string, unknown>,
-    _metadata: Record<string, unknown>,
+    metadata: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    return await this.sender.send(target, message);
+    return await this.sender.send(target, message, metadata);
   }
 
   protected override async onToolCall(
@@ -461,18 +460,6 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
     });
   }
 
-  protected override async onTurnStarted(turn: ChannelTurn): Promise<void> {
-    this.statusCards.start(turn);
-  }
-
-  protected override async onActivity(turn: ChannelTurn, _activity: TurnItemActivity): Promise<void> {
-    this.statusCards.working(turn);
-  }
-
-  protected override async onTurnRetrying(turn: ChannelTurn): Promise<void> {
-    this.statusCards.retrying(turn);
-  }
-
   protected override async onTurnEnded(turn: ChannelTurn, outcome: ChannelTurnOutcome): Promise<void> {
     (outcome.status === "failed" ? logWarn : logInfo)("turn.ended", {
       threadId: shortId(turn.threadId),
@@ -480,7 +467,14 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
       status: outcome.status,
       ...(outcome.status === "failed" ? { error: outcome.error } : {}),
     });
-    await this.statusCards.end(turn, outcome);
+    const answered = await this.turnMarks.end(turn, outcome);
+    if (outcome.status === "failed" && !answered) await super.onTurnEnded(turn, outcome);
+  }
+
+  private async readContextOccupancy(threadId: string) {
+    const thread = (await this.client.threadRead(threadId)) as { contextUsage?: { tokens?: unknown; contextWindow?: unknown } };
+    const { tokens, contextWindow } = thread.contextUsage ?? {};
+    return typeof tokens === "number" && typeof contextWindow === "number" ? { tokens, contextWindow } : undefined;
   }
 
   protected override onThreadContextBound(threadId: string, channelContext: string): void {
@@ -548,6 +542,7 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
       return;
     }
 
+    if (!(await this.isCommand(message.text))) this.turnMarks.accept(message.channelContext, message.messageId);
     await this.handleMessage({
       ...feishuMessageOptions(
         { senderId: message.userId, senderName: message.userName, senderRole: this.senderRole(message.userId) },

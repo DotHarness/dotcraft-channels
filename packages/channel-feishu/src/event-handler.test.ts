@@ -27,8 +27,6 @@ type MockAdapter = {
 };
 
 type MockClient = {
-  reactedMessages: Array<{ messageId: string; emojiType: string }>;
-  addMessageReaction: (messageId: string, emojiType: string) => Promise<void>;
   downloadMessageResource: FeishuClient["downloadMessageResource"];
 };
 
@@ -57,15 +55,8 @@ function createAdapterMock(onHandle?: (message: ParsedInboundMessage) => void): 
   };
 }
 
-function createClientMock(
-  onReaction?: (messageId: string, emojiType: string) => Promise<void> | void,
-): MockClient {
+function createClientMock(): MockClient {
   return {
-    reactedMessages: [],
-    async addMessageReaction(messageId: string, emojiType: string): Promise<void> {
-      this.reactedMessages.push({ messageId, emojiType });
-      await onReaction?.(messageId, emojiType);
-    },
     async downloadMessageResource(): Promise<{ bytes: Buffer; mediaType: string }> {
       throw new Error("downloadMessageResource should not be called in text-message tests.");
     },
@@ -178,20 +169,13 @@ test("FeishuAdapter keeps group thread identity while forwarding real sender con
   });
 });
 
-test("Feishu event handler adds reaction before forwarding inbound message", async () => {
-  const steps: string[] = [];
-  const client = createClientMock(async (messageId, emojiType) => {
-    steps.push(`reaction:${messageId}:${emojiType}`);
-  });
-  const adapter = createAdapterMock((message) => {
-    steps.push(`handle:${message.messageId}`);
-  });
+test("Feishu event handler forwards inbound messages with sender and thread identity", async () => {
+  const client = createClientMock();
+  const adapter = createAdapterMock();
   const { handlers } = createHandlers({ client, adapter });
 
   await handlers.onMessage(createTextEvent());
 
-  assert.deepEqual(steps, ["reaction:om_message_123:GLANCE", "handle:om_message_123"]);
-  assert.deepEqual(client.reactedMessages, [{ messageId: "om_message_123", emojiType: "GLANCE" }]);
   assert.equal(adapter.handledMessages.length, 1);
   assert.deepEqual(adapter.handledMessages[0]?.sender, {
     openId: "ou_user_123",
@@ -203,21 +187,7 @@ test("Feishu event handler adds reaction before forwarding inbound message", asy
   assert.equal(adapter.handledMessages[0]?.mentions.length, 1);
 });
 
-test("Feishu event handler uses a configured ack reaction emoji and skips an invalid one", async () => {
-  const client = createClientMock();
-  const { handlers } = createHandlers({ client, config: { ackReactionEmoji: "SMILE" } });
-  await handlers.onMessage(createTextEvent());
-  assert.deepEqual(client.reactedMessages, [{ messageId: "om_message_123", emojiType: "SMILE" }]);
-
-  const invalidClient = createClientMock();
-  const adapter = createAdapterMock();
-  const invalid = createHandlers({ client: invalidClient, adapter, config: { ackReactionEmoji: "eyes" } });
-  await invalid.handlers.onMessage(createTextEvent());
-  assert.equal(invalidClient.reactedMessages.length, 0);
-  assert.equal(adapter.handledMessages.length, 1);
-});
-
-test("Feishu event handler ignores unmentioned group, unsupported, and empty messages without reacting", async () => {
+test("Feishu event handler ignores unmentioned group, unsupported, and empty messages", async () => {
   const client = createClientMock();
   const adapter = createAdapterMock();
   const { handlers } = createHandlers({ client, adapter });
@@ -230,7 +200,6 @@ test("Feishu event handler ignores unmentioned group, unsupported, and empty mes
     await handlers.onMessage(createTextEvent({ message: { ...message, mentions: [] } }));
   }
 
-  assert.equal(client.reactedMessages.length, 0);
   assert.equal(adapter.handledMessages.length, 0);
   assert.deepEqual(adapter.unaddressed.map((entry) => entry.chatId), ["oc_group_1"]);
 });
@@ -260,11 +229,10 @@ test("Feishu event handler lets pending user-input replies bypass group mention 
   );
 
   assert.deepEqual(consumed, ["group:oc_group_1:2"]);
-  assert.equal(client.reactedMessages.length, 0);
   assert.equal(adapter.handledMessages.length, 0);
 });
 
-test("Feishu event handler does not add reaction twice for duplicate events", async () => {
+test("Feishu event handler forwards duplicate events once", async () => {
   const client = createClientMock();
   const adapter = createAdapterMock();
   const { handlers } = createHandlers({ client, adapter });
@@ -273,22 +241,7 @@ test("Feishu event handler does not add reaction twice for duplicate events", as
   await handlers.onMessage(event);
   await handlers.onMessage(event);
 
-  assert.equal(client.reactedMessages.length, 1);
   assert.equal(adapter.handledMessages.length, 1);
-});
-
-test("Feishu event handler keeps processing when adding reaction fails", async () => {
-  const client = createClientMock(async () => {
-    throw new Error("reaction failed");
-  });
-  const adapter = createAdapterMock();
-  const { handlers } = createHandlers({ client, adapter });
-
-  await handlers.onMessage(createTextEvent());
-
-  assert.equal(client.reactedMessages.length, 1);
-  assert.equal(adapter.handledMessages.length, 1);
-  assert.equal(adapter.handledMessages[0]?.messageId, "om_message_123");
 });
 
 test("Feishu event handler reads flat post content and drops the bot's own mention", async () => {

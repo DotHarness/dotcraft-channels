@@ -19,55 +19,26 @@ import {
 import { chunkMarkdown, normalizeMarkdownForFeishu } from "./formatting.js";
 
 export const DEFAULT_CARD_TITLE = "DotCraft";
-export type TurnStatusPhase = "working" | "retrying" | "done" | "failed" | "stopped";
 
 export interface QuestionPosition {
   index: number;
   count: number;
 }
 
-const STATUS_TEXT_KEYS = {
-  working: "working",
-  retrying: "retrying",
-  done: "doneAfter",
-  failed: "failedAfter",
-  stopped: "stoppedAfter",
-} as const satisfies Record<TurnStatusPhase, CardMessageKey>;
-
-const STATUS_ICONS: Record<Exclude<TurnStatusPhase, "working" | "retrying">, { token: string; color: string }> = {
-  done: { token: "succeed_filled", color: "green" },
-  failed: { token: "error_filled", color: "red" },
-  stopped: { token: "stop_outlined", color: "grey" },
-};
-
-export function buildTurnStatusCard(
-  phase: TurnStatusPhase,
-  elapsedMs: number,
-  loadingIconImgKey?: string,
-): Record<string, unknown> {
-  const text = cardText(STATUS_TEXT_KEYS[phase], { elapsed: formatElapsed(elapsedMs) });
-  const settled = phase !== "working" && phase !== "retrying";
-  const icon = settled
-    ? { tag: "standard_icon", ...STATUS_ICONS[phase], size: "16px 16px" }
-    : loadingIconImgKey
-      ? { tag: "custom_icon", img_key: loadingIconImgKey, size: "16px 16px" }
-      : { tag: "standard_icon", token: "loading_outlined", color: "grey", size: "16px 16px" };
-  return buildReplyV2Card(text, [{
-    tag: "markdown",
-    ...mapLocalized(text, (value) => `<font color="grey">${value}</font>`),
-    text_size: "notation",
-    icon,
-  }]);
-}
-
-export function formatElapsed(elapsedMs: number): string {
-  const totalSeconds = Math.max(0, Math.round(elapsedMs / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${seconds}s`;
-  return `${seconds}s`;
+export function withReplyFooter(card: Record<string, unknown>, footer: string): Record<string, unknown> {
+  const body = (card.body as Record<string, unknown> | undefined) ?? {};
+  const elements = (body.elements as Array<Record<string, unknown>> | undefined) ?? [];
+  return {
+    ...card,
+    body: {
+      ...body,
+      elements: [
+        ...elements,
+        { tag: "hr" },
+        { tag: "markdown", content: `<font color="grey">${footer}</font>`, text_size: "notation" },
+      ],
+    },
+  };
 }
 
 export function resolveCardTitle(cardTitle?: string): string {

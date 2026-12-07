@@ -8,12 +8,16 @@ export async function sendReplyCards(
   target: string,
   replyText: string,
   cardTitle?: string,
-): Promise<FeishuSendResult[]> {
-  const sent: FeishuSendResult[] = [];
+): Promise<SentReplyCard[]> {
+  const sent: SentReplyCard[] = [];
   for (const card of buildReplyCards(replyText, cardTitle)) {
-    sent.push(await router.sendCard(target, card));
+    sent.push({ ...(await router.sendCard(target, card)), card });
   }
   return sent;
+}
+
+export interface SentReplyCard extends FeishuSendResult {
+  card: Record<string, unknown>;
 }
 
 export async function updateCard(

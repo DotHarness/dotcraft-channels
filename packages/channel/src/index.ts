@@ -89,7 +89,7 @@ export type {
   UserInputQuestionRequest,
   UserInputResponse,
 } from "./userInput.js";
-export type { ChannelTurn, ChannelTurnOutcome, TurnItemActivity } from "./turnStream.js";
+export type { ChannelTurn, ChannelTurnOutcome, ChannelTurnUsage, TurnItemActivity } from "./turnStream.js";
 export { historyFailure } from "./chatHistory.js";
 export type { ChannelHistoryMessage, ChannelHistoryPage, ChannelHistoryReadRequest } from "./chatHistory.js";
 export { UnaddressedMessageBuffer, quotedMessagePart } from "./chatContext.js";

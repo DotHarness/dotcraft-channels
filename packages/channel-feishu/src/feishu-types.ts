@@ -15,7 +15,7 @@ export interface FeishuConfig {
     approvalTimeoutMs?: number;
     groupMentionRequired?: boolean;
     groupContextMessages?: number;
-    ackReactionEmoji?: string;
+    replyFooter?: boolean;
     adminUsers?: string[];
     cli?: {
       enabled?: boolean;

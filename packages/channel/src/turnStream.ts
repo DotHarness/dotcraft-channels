@@ -12,10 +12,19 @@ export interface TurnItemActivity {
   itemId: string;
 }
 
+export interface ChannelTurnUsage {
+  model?: string;
+  reasoningEffort?: string;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  cacheHitRate?: number;
+  costUsd?: number;
+}
+
 export type ChannelTurnOutcome =
-  | { status: "completed" }
-  | { status: "failed"; error: string }
-  | { status: "cancelled" }
+  | { status: "completed"; usage?: ChannelTurnUsage }
+  | { status: "failed"; error: string; usage?: ChannelTurnUsage }
+  | { status: "cancelled"; usage?: ChannelTurnUsage }
   | { status: "disconnected" };
 
 export interface TurnStreamHandlers {
@@ -75,14 +84,44 @@ export async function consumeTurnStream(
         }
         break;
       case "turn/completed":
-        return { status: "completed" };
+        return withUsage({ status: "completed" }, params);
       case "turn/failed": {
         const failed = (params.turn as Record<string, unknown> | undefined) ?? {};
-        return { status: "failed", error: String(failed.error ?? params.error ?? "Unknown error") };
+        return withUsage({ status: "failed", error: String(failed.error ?? params.error ?? "Unknown error") }, params);
       }
       case "turn/cancelled":
-        return { status: "cancelled" };
+        return withUsage({ status: "cancelled" }, params);
     }
   }
   return { status: "disconnected" };
+}
+
+function withUsage<T extends Exclude<ChannelTurnOutcome, { status: "disconnected" }>>(
+  outcome: T,
+  params: Record<string, unknown>,
+): T {
+  const usage = readTurnUsage(params.turn);
+  return usage ? { ...outcome, usage } : outcome;
+}
+
+function readTurnUsage(turn: unknown): ChannelTurnUsage | undefined {
+  const raw = (turn as Record<string, unknown> | undefined)?.tokenUsage;
+  if (!raw || typeof raw !== "object") return undefined;
+  const value = raw as Record<string, unknown>;
+  const text = (key: string): string | undefined =>
+    typeof value[key] === "string" && value[key] ? (value[key] as string) : undefined;
+  const number = (key: string): number | undefined =>
+    typeof value[key] === "number" && Number.isFinite(value[key]) ? (value[key] as number) : undefined;
+  const usage: ChannelTurnUsage = {
+    model: text("model"),
+    reasoningEffort: text("reasoningEffort"),
+    inputTokens: number("inputTokens"),
+    cachedInputTokens: number("cachedInputTokens"),
+    cacheHitRate: number("cacheHitRate"),
+    costUsd: number("costUsd"),
+  };
+  for (const key of Object.keys(usage) as (keyof ChannelTurnUsage)[]) {
+    if (usage[key] === undefined) delete usage[key];
+  }
+  return Object.keys(usage).length > 0 ? usage : undefined;
 }

@@ -7,51 +7,6 @@ export type CardLocale = (typeof CARD_LOCALES)[number];
 type Catalog = Record<CardLocale, string>;
 
 const MESSAGES = {
-  working: {
-    en_us: "Working…",
-    zh_cn: "工作中…",
-    ja_jp: "作業中…",
-    ko_kr: "작업 중…",
-    es_es: "Trabajando…",
-    fr_fr: "Travail en cours…",
-    de_de: "Arbeite…",
-  },
-  retrying: {
-    en_us: "Reconnecting…",
-    zh_cn: "正在重新连接…",
-    ja_jp: "再接続中…",
-    ko_kr: "다시 연결하는 중…",
-    es_es: "Reconectando…",
-    fr_fr: "Reconnexion…",
-    de_de: "Verbindung wird wiederhergestellt…",
-  },
-  doneAfter: {
-    en_us: "Done after {elapsed}",
-    zh_cn: "已完成，用时 {elapsed}",
-    ja_jp: "完了（{elapsed}）",
-    ko_kr: "{elapsed} 후 완료",
-    es_es: "Listo tras {elapsed}",
-    fr_fr: "Terminé après {elapsed}",
-    de_de: "Fertig nach {elapsed}",
-  },
-  failedAfter: {
-    en_us: "Failed after {elapsed}",
-    zh_cn: "失败，用时 {elapsed}",
-    ja_jp: "失敗（{elapsed}）",
-    ko_kr: "{elapsed} 후 실패",
-    es_es: "Falló tras {elapsed}",
-    fr_fr: "Échec après {elapsed}",
-    de_de: "Fehlgeschlagen nach {elapsed}",
-  },
-  stoppedAfter: {
-    en_us: "Stopped after {elapsed}",
-    zh_cn: "已停止，用时 {elapsed}",
-    ja_jp: "停止（{elapsed}）",
-    ko_kr: "{elapsed} 후 중지됨",
-    es_es: "Detenido tras {elapsed}",
-    fr_fr: "Arrêté après {elapsed}",
-    de_de: "Gestoppt nach {elapsed}",
-  },
   replySummary: {
     en_us: "{title} reply",
     zh_cn: "{title} 的回复",

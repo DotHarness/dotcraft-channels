@@ -514,7 +514,7 @@ export class FeishuClient {
     };
   }
 
-  async addMessageReaction(messageId: string, emojiType: string): Promise<void> {
+  async addMessageReaction(messageId: string, emojiType: string): Promise<string> {
     const normalizedMessageId = messageId.trim();
     const normalizedEmojiType = emojiType.trim();
     if (!normalizedMessageId) {
@@ -524,7 +524,7 @@ export class FeishuClient {
       throw new TypeError("Feishu message reaction requires an emojiType.");
     }
 
-    await this.callSdk(
+    const response = await this.callSdk(
       () =>
         this.sdk.im.messageReaction.create({
           path: {
@@ -537,6 +537,20 @@ export class FeishuClient {
           },
         }),
       "Failed to add Feishu message reaction",
+    );
+    return String(response.data?.reaction_id ?? "");
+  }
+
+  async removeMessageReaction(messageId: string, reactionId: string): Promise<void> {
+    await this.callSdk(
+      () =>
+        this.sdk.im.messageReaction.delete({
+          path: {
+            message_id: messageId,
+            reaction_id: reactionId,
+          },
+        }),
+      "Failed to remove Feishu message reaction",
     );
   }
 

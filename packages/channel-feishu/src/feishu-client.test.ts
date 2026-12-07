@@ -76,7 +76,7 @@ test("Feishu client classifies HTTP, SDK, and authorization failures as FeishuAp
     },
   };
   await assert.rejects(
-    sdkClient.addMessageReaction("om_test_1", "GLANCE"),
+    sdkClient.addMessageReaction("om_test_1", "OnIt"),
     isApiError("permission", { retryable: false, code: 99991403 }),
   );
 
