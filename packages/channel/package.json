@@ -34,7 +34,7 @@
     "test": "npm run build && node --test dist/adapter.test.js dist/adapterTurns.test.js dist/approvalReplies.test.js dist/chatContext.test.js dist/channelRuntime.test.js dist/commandRouter.test.js dist/moduleAdapter.test.js dist/mediaSource.test.js dist/inboundFile.test.js dist/inboundImage.test.js dist/turnStream.test.js"
   },
   "dependencies": {
-    "@dotcraft/sdk": "0.13.2"
+    "@dotcraft/sdk": "0.17.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
