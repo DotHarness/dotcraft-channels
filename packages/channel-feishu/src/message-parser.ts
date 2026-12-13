@@ -32,7 +32,7 @@ export async function parseInboundMessage(
     userName: senderId,
     threadUserId: conversation.threadUserId,
     channelContext: conversation.channelContext,
-    ...(conversation.threadKey ? { threadKey: conversation.threadKey } : {}),
+    ...(conversation.threadKey ? { threadKey: conversation.threadKey, threadId: event.message.thread_id } : {}),
     chatId: event.message.chat_id,
     chatType: event.message.chat_type,
     messageId: event.message.message_id,

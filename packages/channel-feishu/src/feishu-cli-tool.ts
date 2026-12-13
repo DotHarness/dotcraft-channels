@@ -1,11 +1,11 @@
-import type { ChannelToolDescriptor, RuntimeAdditionalContextEntry } from "@dotcraft/channel";
+import { textPart, type ChannelToolDescriptor, type InputPart, type RuntimeAdditionalContextEntry } from "@dotcraft/channel";
 
 import {
   FeishuCliRunner,
   FeishuCliRunnerError,
   logFeishuCliFailure,
 } from "./feishu-cli-runner.js";
-import type { FeishuConfig } from "./feishu-types.js";
+import type { FeishuConfig, ParsedInboundMessage } from "./feishu-types.js";
 
 const FEISHU_CLI_RUNTIME_CONTEXT: Record<string, RuntimeAdditionalContextEntry> = {
   "feishu.cli": {
@@ -17,7 +17,8 @@ const FEISHU_CLI_RUNTIME_CONTEXT: Record<string, RuntimeAdditionalContextEntry> 
       + "Identity comes from the identity input: leave it unset for the Bot, and pass identity='user' only for a personal resource the Bot cannot reach, such as a calendar, drive, or mailbox the operator owns. "
       + "User identity is read-only. When a Bot call is denied for permissions, retry the same command once with identity='user' before giving up. "
       + "If that reports no authorized account, call FeishuAuthorizeUser; if it reports that user identity is not enabled, say an administrator must configure its scopes in the channel settings. Never try auth, config, or profiles. "
-      + "GroupChatId names a live Feishu chat, a topic when it carries /thread:<id>; messages posted there before this turn are not in your context, so read them with FeishuCli before answering. "
+      + "For earlier messages, use FeishuCli command='im' with +chat-messages-list and the current chat_id, including in direct chats. "
+      + "For a topic use +threads-messages-list instead. If thread_id is missing, look up the /thread: root message with +messages-mget. "
       + "Call FeishuCli directly instead of locating lark-cli through Shell. Do not pass --yes. Document, wiki, file, media, and page tokens are valid resource identifiers.",
   },
 };
@@ -28,8 +29,14 @@ export function getFeishuCliRuntimeAdditionalContext(
   return enabled ? FEISHU_CLI_RUNTIME_CONTEXT : undefined;
 }
 
-export function getFeishuCliToolDescriptors(enabled: boolean): ChannelToolDescriptor[] {
-  if (!enabled) return [];
+export function feishuCliChatPart(message: ParsedInboundMessage): InputPart {
+  const ids = [`chat_id=${message.chatId}`];
+  if (message.threadKey) ids.push(`root_message_id=${message.threadKey}`);
+  if (message.threadId) ids.push(`thread_id=${message.threadId}`);
+  return textPart(`[Feishu chat: ${ids.join(", ")}]`);
+}
+
+export function getFeishuCliToolDescriptors(): ChannelToolDescriptor[] {
   return [{
     name: "FeishuCli",
     description:

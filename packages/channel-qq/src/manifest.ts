@@ -93,7 +93,7 @@ export const manifest: ModuleManifest = {
   supportedTransports: ["websocket"],
   requiresInteractiveSetup: false,
   capabilitySummary: {
-    hasChannelTools: false,
+    hasChannelTools: true,
     requiresInteractiveSetup: false,
     capabilitySetMayVaryByEnvironment: false,
   },

@@ -169,6 +169,31 @@ test("FeishuAdapter keeps group thread identity while forwarding real sender con
   });
 });
 
+test("CLI history gets native chat and topic IDs without changing direct or topic routing", async () => {
+  const { handlers, adapter: parsed } = createHandlers({ config: { groupMentionRequired: false } });
+  const direct = createTextEvent();
+  await handlers.onMessage(direct);
+  await handlers.onMessage(createTextEvent({
+    message: {
+      ...direct.message, chat_type: "group", chat_id: "oc_team", message_id: "om_reply",
+      root_id: "om_root", parent_id: "om_root", thread_id: "omt_topic",
+    },
+  }));
+
+  const adapter = new FeishuAdapter();
+  const inputs: Array<{ channelContext: string; inputParts: Array<{ text: string }> }> = [];
+  Object.assign(adapter, {
+    loadedConfig: { feishu: { cli: { enabled: true } } },
+    handleMessage: async (opts: typeof inputs[number]) => { inputs.push(opts); },
+  });
+  for (const message of parsed.handledMessages) await adapter.handleInboundMessage(message);
+
+  assert.deepEqual(inputs.map((input) => input.channelContext), ["dm:ou_user_123", "group:oc_team/thread:om_root"]);
+  assert.match(inputs[0].inputParts[0].text, /oc_chat_123/);
+  assert.match(inputs[1].inputParts[0].text, /oc_team.*om_root.*omt_topic/);
+  assert.equal(inputs[1].inputParts[1].text, "hello from user");
+});
+
 test("Feishu event handler forwards inbound messages with sender and thread identity", async () => {
   const client = createClientMock();
   const adapter = createAdapterMock();

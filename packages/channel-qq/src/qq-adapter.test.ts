@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
   APPROVAL_REPLY_PENDING_NOTICE,
   APPROVAL_REPLY_TIMEOUT_NOTICE,
   type ApprovalReplyTracker,
+  type InputPart,
 } from "@dotcraft/channel";
 
 import { QQPermissionService } from "./permission.js";
@@ -103,6 +107,7 @@ test("QQAdapter forwards whitelisted senders as users and drops unauthorized sen
 });
 
 type ApprovalTestAdapter = {
+  context: { craftPath: string };
   client: { commandList: () => Promise<Record<string, unknown>[]> };
   oneBot: { sendAction: (action: Record<string, unknown>) => Promise<Record<string, unknown>> } | null;
   permission: QQPermissionService;
@@ -150,6 +155,66 @@ function groupText(userId: number, groupId: number, text: string, mentionSelf = 
     ],
   };
 }
+
+test("a mentioned reply attaches the quoted images in order and keeps the question when one download fails", async (t) => {
+  const { adapter, forwarded } = createApprovalTestAdapter();
+  const craftPath = await mkdtemp(join(tmpdir(), "dotcraft-qq-quote-"));
+  t.after(() => rm(craftPath, { recursive: true, force: true }));
+  adapter.context = { craftPath };
+  const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+  const download = t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.endsWith("expired")) throw new Error(url);
+    return new Response(url.endsWith("first") ? gif : png);
+  });
+  const actions: unknown[] = [];
+  let groupId: number | undefined = 123;
+  adapter.oneBot = {
+    async sendAction(action) {
+      actions.push(action);
+      return {
+        status: "ok",
+        data: {
+          message_id: 42, message_type: "group", group_id: groupId, sender: { nickname: "Bob" },
+          message: [
+            { type: "text", data: { text: "screenshots" } },
+            ...["first", "expired", "last"].map((id) => ({ type: "image", data: { url: "https://media.example.invalid/" + id } })),
+          ],
+        },
+      };
+    },
+  };
+  const message = groupText(456, 123, "what changed?");
+  assert.ok(Array.isArray(message.message));
+  message.message.unshift({ type: "reply", data: { id: "42" } });
+  await adapter.handleOneBotMessage(message);
+  assert.deepEqual(actions, []);
+  message.message.splice(1, 0, { type: "at", data: { qq: "999" } });
+  await adapter.handleOneBotMessage(message);
+  assert.deepEqual(actions, [{ action: "get_msg", params: { message_id: 42 } }]);
+  const parts = forwarded[0].inputParts as InputPart[];
+  assert.deepEqual(parts.map((part) => part.type), ["text", "localImage", "localImage", "text"]);
+  assert.match(String(parts[0].text), /Bob.*\n> screenshots\[image\]\[image\]\[image\]/);
+  assert.deepEqual(await readFile(String(parts[1].path)), gif);
+  assert.deepEqual(await readFile(String(parts[2].path)), png);
+  assert.equal(parts[3].text, "what changed?");
+  assert.doesNotMatch(JSON.stringify(parts), /example\.invalid/);
+
+  groupId = undefined;
+  await adapter.handleOneBotMessage(message);
+  const fallback = forwarded[1].inputParts as InputPart[];
+  assert.deepEqual(fallback, [parts[0], parts[3]]);
+  groupId = 321;
+  await adapter.handleOneBotMessage(message);
+  assert.deepEqual(forwarded[2].inputParts, [parts[3]]);
+  assert.equal(download.mock.callCount(), 3);
+
+  groupId = 123;
+  message.message.pop();
+  await adapter.handleOneBotMessage(message);
+  const mentionOnly = forwarded[3].inputParts as InputPart[];
+  assert.deepEqual(mentionOnly.map((part) => part.type), ["text", "localImage", "localImage"]);
+});
 
 test("QQAdapter resolves approvals only for the matching sender and chat", async () => {
   const { adapter, forwarded } = createApprovalTestAdapter();

@@ -1,21 +1,41 @@
 import {
   UnaddressedMessageBuffer,
-  historyFailure,
   quotedMessagePart,
-  type ChannelHistoryMessage,
-  type ChannelHistoryPage,
-  type ChannelHistoryReadRequest,
+  type ChannelToolDescriptor,
   type ChatContextMessage,
   type InputPart,
 } from "@dotcraft/channel";
 
-import { parseConversationTarget } from "./conversation-target.js";
+import { formatConversationTarget, parseConversationTarget } from "./conversation-target.js";
 import type { FeishuClient } from "./feishu-client.js";
 import type { FeishuChatMessageItem } from "./feishu-types.js";
 import { errorMessage, logWarn, shortId } from "./logging.js";
 import { renderMessageContent } from "./message-parser.js";
 
-export const FEISHU_HISTORY_MAX_MESSAGES = 50;
+const DEFAULT_MESSAGES = 20;
+const MAX_MESSAGES = 50;
+
+interface HistoryMessage {
+  messageId: string;
+  text: string;
+  senderId?: string;
+  sentAt?: string;
+  fromBot?: boolean;
+}
+
+export const FEISHU_READ_HISTORY_TOOL: ChannelToolDescriptor = {
+  name: "FeishuReadHistory",
+  description: "Read earlier Feishu messages in the current chat or topic, oldest first. Pass the returned before cursor for older messages.",
+  requiresChatContext: true,
+  inputSchema: {
+    type: "object",
+    properties: {
+      limit: { type: "integer", minimum: 1, maximum: MAX_MESSAGES, default: DEFAULT_MESSAGES },
+      before: { type: "string", minLength: 1, description: "Cursor from the previous page." },
+    },
+    additionalProperties: false,
+  },
+};
 
 export interface FeishuHistorySettings {
   client: () => Pick<FeishuClient, "getMessage" | "listChatMessages">;
@@ -64,32 +84,55 @@ export class FeishuHistory {
     }
   }
 
-  async read(request: ChannelHistoryReadRequest): Promise<ChannelHistoryPage> {
-    const target = parseConversationTarget(request.target);
-    if (!target) return historyFailure("UnsupportedTarget", `'${request.target}' is not a Feishu chat.`);
+  async read(channelContext: unknown, args: Record<string, unknown>) {
+    if (typeof channelContext !== "string" || !channelContext.trim()) {
+      return { success: false, errorCode: "MissingChatContext", errorMessage: "Feishu history requires a current chat." };
+    }
+    if (Object.keys(args).some((key) => key !== "limit" && key !== "before")) {
+      return { success: false, errorCode: "InvalidArguments", errorMessage: "Only limit and before are allowed. The current chat is selected automatically." };
+    }
+    const { limit = DEFAULT_MESSAGES, before } = args;
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) {
+      return { success: false, errorCode: "InvalidArguments", errorMessage: "limit must be a positive integer." };
+    }
+    if (before !== undefined && (typeof before !== "string" || !before.trim())) {
+      return { success: false, errorCode: "InvalidArguments", errorMessage: "before must be a non-empty cursor." };
+    }
+
+    const target = parseConversationTarget(channelContext);
+    if (!target) {
+      return { success: false, errorCode: "UnsupportedTarget", errorMessage: "The current target is not a Feishu chat." };
+    }
 
     try {
       const container = await this.resolveContainer(target);
       if (!container) {
-        return historyFailure("UnsupportedTarget", "This chat has no readable history yet.");
+        return { success: false, errorCode: "UnsupportedTarget", errorMessage: "This chat has no readable history yet." };
       }
 
       const page = await this.settings.client().listChatMessages(container.id, {
         containerType: container.type,
         sortType: "ByCreateTimeDesc",
-        pageSize: Math.min(request.limit, FEISHU_HISTORY_MAX_MESSAGES),
-        ...(request.before ? { pageToken: request.before } : {}),
+        pageSize: Math.min(limit, MAX_MESSAGES),
+        ...(before ? { pageToken: before } : {}),
       });
       const messages = page.items
         .map((item) => this.toHistoryMessage(item))
-        .filter((message): message is ChannelHistoryMessage => message !== undefined)
+        .filter((message) => message !== undefined)
         .reverse();
+      const cursor = page.hasMore ? page.nextPageToken : undefined;
+      const lines = messages.map(({ sentAt, senderId, fromBot, text }) =>
+        `${sentAt ? `[${sentAt}] ` : ""}${senderId ?? "Unknown sender"}${fromBot ? " (bot)" : ""}: ${text}`,
+      );
+      if (!lines.length) lines.push("No messages on this page.");
+      if (cursor) lines.push(`Older messages: before=${JSON.stringify(cursor)}`);
       return {
-        messages,
-        ...(page.hasMore && page.nextPageToken ? { before: page.nextPageToken } : {}),
+        success: true,
+        contentItems: [{ type: "text", text: lines.join("\n") }],
+        structuredResult: { messages, before: cursor },
       };
     } catch (error) {
-      return historyFailure("HistoryUnavailable", errorMessage(error));
+      return { success: false, errorCode: "HistoryUnavailable", errorMessage: errorMessage(error) };
     }
   }
 
@@ -102,18 +145,21 @@ export class FeishuHistory {
     }
     if (!target.threadKey) return { type: "chat", id: target.id };
 
-    let threadId = this.topicThreads.get(target.threadKey);
+    const topic = formatConversationTarget(target);
+    let threadId = this.topicThreads.get(topic);
     if (!threadId) {
-      threadId = (await this.settings.client().getMessage(target.threadKey))?.threadId;
-      if (threadId) this.topicThreads.set(target.threadKey, threadId);
+      const root = await this.settings.client().getMessage(target.threadKey);
+      if (root?.chatId !== target.id) return undefined;
+      threadId = root.threadId;
+      if (threadId) this.topicThreads.set(topic, threadId);
     }
     return threadId ? { type: "thread", id: threadId } : undefined;
   }
 
-  private toHistoryMessage(item: FeishuChatMessageItem): ChannelHistoryMessage | undefined {
+  private toHistoryMessage(item: FeishuChatMessageItem): HistoryMessage | undefined {
     const text = renderHistoryItem(item, this.settings.botOpenId());
     if (!text) return undefined;
-    const senderId = item.sender.openId ?? item.sender.appId ?? item.sender.userId;
+    const senderId = senderLabel(item);
     const appId = this.settings.botAppId();
     return {
       messageId: item.messageId,

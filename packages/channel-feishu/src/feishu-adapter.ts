@@ -24,8 +24,6 @@ import {
   type ChannelToolDescriptor,
   type InputPart,
   type ChannelAdapterMessageOpts,
-  type ChannelHistoryPage,
-  type ChannelHistoryReadRequest,
   type ChannelTurn,
   type ChannelTurnOutcome,
   type ModuleError,
@@ -58,7 +56,6 @@ import {
   parseConversationTarget,
 } from "./conversation-target.js";
 import { createFeishuEventHandlers } from "./event-handler.js";
-import { historyFailure } from "@dotcraft/channel";
 import { renderMessageContent } from "./message-parser.js";
 import {
   type FeishuCardActionEvent,
@@ -73,12 +70,13 @@ import {
   FeishuUserIdentityError,
   type FeishuDeviceAuthorization,
 } from "./feishu-user-identity.js";
-import { FeishuHistory } from "./feishu-history.js";
+import { FEISHU_READ_HISTORY_TOOL, FeishuHistory } from "./feishu-history.js";
 import { FeishuMediaDelivery } from "./media-delivery.js";
 import { FeishuOutboundRouter } from "./outbound-router.js";
 import { FeishuTurnMarks } from "./turn-marks.js";
 import {
   FeishuCliTool,
+  feishuCliChatPart,
   getFeishuCliRuntimeAdditionalContext,
   getFeishuCliToolDescriptors,
 } from "./feishu-cli-tool.js";
@@ -185,8 +183,12 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
     return "feishu.json";
   }
 
+  private get cliEnabled(): boolean {
+    return this.loadedConfig?.feishu.cli?.enabled === true;
+  }
+
   protected override getRuntimeAdditionalContext() {
-    return getFeishuCliRuntimeAdditionalContext(this.loadedConfig?.feishu.cli?.enabled === true);
+    return getFeishuCliRuntimeAdditionalContext(this.cliEnabled);
   }
 
   protected override validateConfig(rawConfig: unknown): asserts rawConfig is FeishuConfig {
@@ -228,7 +230,7 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
       stateDir,
     });
     this.userIdentity = userIdentity;
-    if (config.feishu.cli?.enabled === true) {
+    if (this.cliEnabled) {
       this.cliTool = FeishuCliTool.create(
         context.workspaceRoot,
         stateDir,
@@ -306,7 +308,7 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
   }
 
   protected override getChannelTools(): ChannelToolDescriptor[] | null {
-    const tools: ChannelToolDescriptor[] = getFeishuCliToolDescriptors(this.loadedConfig?.feishu.cli?.enabled === true);
+    const tools = this.cliEnabled ? getFeishuCliToolDescriptors() : [FEISHU_READ_HISTORY_TOOL];
     if (this.userIdentity?.isConfigured() === true) {
       tools.push({
         name: "FeishuAuthorizeUser",
@@ -339,8 +341,14 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
     const tool = String(request.tool ?? "");
     const args = (request.arguments as Record<string, unknown>) ?? {};
     const context = (request.context as Record<string, unknown>) ?? {};
+    if (tool === FEISHU_READ_HISTORY_TOOL.name && !this.cliEnabled) {
+      if (!this.history) {
+        return { success: false, errorCode: "HistoryUnavailable", errorMessage: "Feishu is not connected." };
+      }
+      return this.history.read(context.channelContext, args);
+    }
     if (tool === "FeishuCli") {
-      return this.cliTool
+      return this.cliEnabled && this.cliTool
         ? await this.cliTool.invoke(args)
         : {
           success: false,
@@ -515,18 +523,13 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
     });
   }
 
-  protected override async onReadHistory(request: ChannelHistoryReadRequest): Promise<ChannelHistoryPage> {
-    return this.history
-      ? await this.history.read(request)
-      : historyFailure("HistoryUnavailable", "Feishu is not connected.");
-  }
-
   async handleInboundMessage(message: ParsedInboundMessage): Promise<void> {
     if (message.chatType === "p2p") this.history?.rememberDirectChat(message.userId, message.chatId);
     const context = message.chatType === "group" ? this.history?.snapshot(message.channelContext) : undefined;
     const quotesTopicRoot = Boolean(message.threadKey) && message.parentId === message.rootId;
     const quoted = quotesTopicRoot ? undefined : await this.history?.quotedPart(message.parentId);
-    const contextParts = [context?.part, quoted].filter((part): part is InputPart => part !== undefined);
+    const cliChat = this.cliEnabled ? feishuCliChatPart(message) : undefined;
+    const contextParts = [cliChat, context?.part, quoted].filter((part): part is InputPart => part !== undefined);
     logInfo("inbound.handle.start", {
       messageId: shortId(message.messageId),
       kind: message.kind,

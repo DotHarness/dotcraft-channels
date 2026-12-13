@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { FeishuAdapter } from "./feishu-adapter.js";
 import { FeishuHistory } from "./feishu-history.js";
 import type { FeishuChatMessageItem, FeishuChatMessagePage, FeishuListChatMessagesOptions } from "./feishu-types.js";
 
@@ -35,7 +36,24 @@ function history(client: ReturnType<typeof fakeClient>): FeishuHistory {
   return new FeishuHistory({ client: () => client, botAppId: () => "cli_bot", botOpenId: () => "ou_bot" }, 0);
 }
 
-test("Feishu history pages backwards with the platform page token", async () => {
+function historyTool(reader: FeishuHistory, enabled?: boolean) {
+  const adapter = new FeishuAdapter();
+  Object.assign(adapter, {
+    history: reader,
+    loadedConfig: { feishu: { cli: { enabled } } },
+  });
+  return {
+    adapter,
+    read: (channelContext?: string, args: Record<string, unknown> = {}) =>
+      adapter["onToolCall"]({
+        tool: "FeishuReadHistory",
+        arguments: args,
+        context: { channelContext, senderId: "ou_alice", groupId: "group:oc_other" },
+      }),
+  };
+}
+
+test("without the CLI, FeishuReadHistory returns chronological text and structured pages for the current chat", async () => {
   const client = fakeClient({
     first: {
       items: [
@@ -45,34 +63,63 @@ test("Feishu history pages backwards with the platform page token", async () => 
       hasMore: true,
       nextPageToken: "page-2",
     },
-    "page-2": { items: [item("om_1", "oldest", { senderType: "app", appId: "cli_other" })], hasMore: false },
+    "page-2": {
+      items: [item("om_1", "", { openId: "ou_bob" }, { messageType: "media", rawContent: JSON.stringify({ file_key: "file_clip" }) })],
+      hasMore: false,
+    },
   });
   const reader = history(client);
+  const { adapter } = historyTool(reader);
+  const tools = adapter["getChannelTools"]();
+  assert.deepEqual(tools?.map((tool) => tool.name), ["FeishuReadHistory"]);
+  assert.equal(tools?.[0]?.requiresChatContext, true);
 
-  const first = await reader.read({ target: "group:oc_group", limit: 2 });
-  assert.deepEqual(first.messages.map((message) => message.text), ["middle", "newest"]);
+  const result = await reader.read("group:oc_group", {});
+  assert.ok(result.contentItems);
+  assert.match(result.contentItems[0].text, /ou_bob.*middle\n.*cli_bot.*newest\n.*page-2/);
+  const first = result.structuredResult;
+  assert.ok(first);
+  assert.deepEqual(first.messages.map((message) => message.messageId), ["om_2", "om_3"]);
   assert.equal(first.messages[1].fromBot, true);
   assert.equal(first.before, "page-2");
   assert.deepEqual(client.lists[0], {
     containerId: "oc_group",
-    options: { containerType: "chat", sortType: "ByCreateTimeDesc", pageSize: 2 },
+    options: { containerType: "chat", sortType: "ByCreateTimeDesc", pageSize: 20 },
   });
 
-  const second = await reader.read({ target: "group:oc_group", limit: 2, before: first.before });
-  assert.deepEqual(second.messages.map((message) => message.text), ["oldest"]);
+  const older = await reader.read("group:oc_group", { limit: 50, before: first.before });
+  assert.equal(client.lists[1].options.pageSize, 50);
+  assert.equal(client.lists[1].options.pageToken, "page-2");
+  const second = older.structuredResult;
+  assert.ok(second);
+  assert.equal(second.messages[0].text, "[video]");
   assert.equal(second.messages[0].fromBot, undefined);
   assert.equal(second.before, undefined);
 });
 
-test("Feishu topic history reads the topic's thread container", async () => {
+test("history rejects supplied targets, missing context and invalid pagination without reading a chat", async () => {
+  const client = fakeClient({});
+  const { read } = historyTool(history(client));
+  assert.equal((await read()).success, false);
+  for (const args of [{ target: "dm:ou_alice" }, { limit: 0 }, { before: 1 }]) {
+    assert.equal((await read("group:oc_group", args)).success, false);
+  }
+  assert.equal(client.lists.length, 0);
+});
+
+test("Feishu topic history reads only the current group's topic, even after caching its thread", async () => {
   const client = fakeClient(
     { first: { items: [item("om_reply", "in topic", { openId: "ou_bob" })] } },
     { om_root: item("om_root", "root", { openId: "ou_alice" }, { threadId: "omt_topic" }) },
   );
 
-  const page = await history(client).read({ target: "group:oc_group/thread:om_root", limit: 10 });
-
-  assert.deepEqual(page.messages.map((message) => message.text), ["in topic"]);
+  const { read } = historyTool(history(client), false);
+  const result = await read("group:oc_group/thread:om_root", { limit: 10 });
+  assert.equal(result.success, true);
+  assert.equal((await read("group:oc_other/thread:om_root")).success, false);
+  assert.equal((await read("group:oc_group/thread:om_missing")).success, false);
+  assert.equal(client.lists.length, 1);
+  assert.equal(client.lists[0]?.options.pageSize, 10);
   assert.equal(client.lists[0]?.containerId, "omt_topic");
   assert.equal(client.lists[0]?.options.containerType, "thread");
 });
@@ -81,12 +128,34 @@ test("Feishu direct history reads only a chat learned from a direct message", as
   const client = fakeClient({ first: { items: [item("om_1", "hi", { openId: "ou_alice" })] } });
   const reader = history(client);
 
-  assert.equal((await reader.read({ target: "dm:ou_alice", limit: 5 })).errorCode, "UnsupportedTarget");
+  const { read } = historyTool(reader);
+  assert.equal((await read("dm:ou_alice")).errorCode, "UnsupportedTarget");
   reader.rememberDirectChat("ou_alice", "oc_dm_alice");
-  await reader.read({ target: "dm:ou_alice", limit: 5 });
+  assert.equal((await read("dm:ou_other")).success, false);
+  assert.equal((await read("dm:ou_alice")).success, true);
 
   assert.equal(client.lists.length, 1);
   assert.equal(client.lists[0]?.containerId, "oc_dm_alice");
+});
+
+test("CLI history uses FeishuCli with its authorization policy and never falls back to native reads", async () => {
+  const client = fakeClient({});
+  const { adapter, read } = historyTool(history(client), true);
+  const denied = { success: false, errorCode: "FeishuCliUserAuthorizationRequired", errorMessage: "Authorize first." };
+  const calls: unknown[] = [];
+  Object.assign(adapter, {
+    userIdentity: { isConfigured: () => true },
+    cliTool: { invoke: async (args: unknown) => { calls.push(args); return denied; } },
+  });
+  const tools = adapter["getChannelTools"]();
+  assert.deepEqual(tools?.map((tool) => tool.name), ["FeishuCli", "FeishuAuthorizeUser"]);
+  assert.equal(tools?.[0]?.approval?.kind, "remoteResource");
+  const args = { command: "im", args: ["+chat-messages-list", "--chat-id", "oc_group"], identity: "user" };
+  const result = await adapter["onToolCall"]({ tool: "FeishuCli", arguments: args, context: { channelContext: "group:oc_group" } });
+  assert.deepEqual(result, denied);
+  assert.deepEqual(calls, [args]);
+  assert.equal((await read("group:oc_group")).success, false);
+  assert.equal(client.lists.length, 0);
 });
 
 test("Feishu quotes are read by message id", async () => {
@@ -98,14 +167,4 @@ test("Feishu quotes are read by message id", async () => {
   assert.match(String(part?.text), /Quoted message from ou_bob/);
   assert.match(String(part?.text), /> the build is red/);
   assert.equal(await reader.quotedPart("om_missing"), undefined);
-});
-
-test("Feishu media messages are described as video", async () => {
-  const client = fakeClient({
-    first: { items: [item("om_1", "", { openId: "ou_bob" }, { messageType: "media", rawContent: JSON.stringify({ file_key: "file_clip" }) })] },
-  });
-
-  const page = await history(client).read({ target: "group:oc_group", limit: 5 });
-
-  assert.equal(page.messages[0]?.text, "[video]");
 });

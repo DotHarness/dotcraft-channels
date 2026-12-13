@@ -214,6 +214,7 @@ export interface ParsedInboundMessage {
   rootId?: string;
   /** Topic root message id when the message belongs to a Feishu topic. */
   threadKey?: string;
+  threadId?: string;
   mentions: FeishuMention[];
   sender: ParsedInboundSender;
 }

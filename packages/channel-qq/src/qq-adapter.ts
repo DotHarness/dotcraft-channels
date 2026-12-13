@@ -1,8 +1,6 @@
 import {
   UnaddressedMessageBuffer,
   textPart,
-  type ChannelHistoryPage,
-  type ChannelHistoryReadRequest,
   type InputPart,
 } from "@dotcraft/channel";
 import { saveInboundImage } from "@dotcraft/channel/media";
@@ -31,7 +29,6 @@ import {
   OneBotReverseWsServer,
   atSegment,
   getAtQQ,
-  getImageUrl,
   getPlainText,
   getSenderName,
   isActionOk,
@@ -44,7 +41,8 @@ import { qqDeliveryCapabilities, sendQQMessage } from "./qq-send.js";
 import type { QQConfig } from "./qq-config.js";
 import { QQPermissionService, normalizeIds } from "./permission.js";
 import { channelContextForQQEvent, parseQQTarget } from "./target.js";
-import { describeSegments, readQQHistory, resolveQuotedPart } from "./qq-history.js";
+import { describeSegments, qqReadHistoryTool, readQQHistory, resolveQuote, type QQHistoryResult } from "./qq-history.js";
+import { downloadQQImage } from "./qq-image.js";
 
 const DEFAULT_ACK_REACTION_EMOJI = "128064";
 
@@ -220,8 +218,15 @@ export class QQAdapter extends ModuleChannelAdapter<QQConfig> {
     this.unaddressed.reset(channelContext);
   }
 
-  protected override async onReadHistory(request: ChannelHistoryReadRequest): Promise<ChannelHistoryPage> {
-    return await readQQHistory(this.requireOneBot(), request, this.selfId);
+  protected override getChannelTools() {
+    return [qqReadHistoryTool];
+  }
+
+  protected override async onToolCall(request: Record<string, unknown>): Promise<QQHistoryResult> {
+    if (request.tool !== qqReadHistoryTool.name) {
+      return { success: false, errorCode: "UnsupportedTool", errorMessage: "Unknown QQ tool." };
+    }
+    return readQQHistory(this.oneBot, asRecord(request.context).channelContext, request.arguments, this.selfId);
   }
 
   override async onDeliver(target: string, content: string, _metadata: Record<string, unknown>): Promise<boolean> {
@@ -408,24 +413,28 @@ export class QQAdapter extends ModuleChannelAdapter<QQConfig> {
       });
       return;
     }
-    if (this.approvalReplies.hasPending(approver) && !(await this.isCommand(rawText))) {
+    const isCommand = await this.isCommand(rawText);
+    if (this.approvalReplies.hasPending(approver) && !isCommand) {
       await this.approvalReplies.remindIfPending(approver);
       return;
     }
 
     const inputParts = await this.buildInputParts(segments, rawText);
-    if (!rawText && inputParts.length === 0) {
-      return;
-    }
+    const quoted = isCommand || !this.oneBot
+      ? undefined
+      : await resolveQuote(this.oneBot, segments, parseQQTarget(channelContext)!, this.selfId);
+    if (!inputParts.length && !quoted) return;
 
     this.lastSenderByContext.set(channelContext, senderId);
     await this.addAckReaction(evt.message_id);
 
-    const isCommand = await this.isCommand(rawText);
-    const quoted = isCommand || !this.oneBot ? undefined : await resolveQuotedPart(this.oneBot, evt.message);
+    if (quoted) {
+      const images = await this.buildInputParts(quoted.images, "");
+      inputParts.unshift(quoted.part, ...images);
+    }
+
     const context = isCommand || !isGroup ? undefined : this.unaddressed.snapshot(channelContext);
-    const contextParts = [context?.part, quoted].filter((part): part is InputPart => part !== undefined);
-    if (contextParts.length > 0) inputParts.unshift(...contextParts);
+    if (context) inputParts.unshift(context.part);
 
     await this.handleMessage({
       userId: threadUserId,
@@ -435,7 +444,7 @@ export class QQAdapter extends ModuleChannelAdapter<QQConfig> {
       sender: senderContext,
       omitSenderGroupId: !isGroup,
       directTarget,
-      inputParts: inputParts.length > 0 ? inputParts : undefined,
+      inputParts,
       ...(context ? { onAccepted: context.consume } : {}),
     });
   }
@@ -465,29 +474,19 @@ export class QQAdapter extends ModuleChannelAdapter<QQConfig> {
         continue;
       }
       if (segment.type === "image") {
-        const url = getImageUrl(segment);
-        if (!url) continue;
-        const image = await this.downloadImageAsLocalPart(url);
-        if (image) parts.push(image);
+        const image = await downloadQQImage(this.requireOneBot(), segment, Date.now() + 10_000);
+        if (!image) continue;
+        try {
+          parts.push(await saveInboundImage(this.context!.craftPath, image.bytes, image.mediaType));
+        } catch {
+          console.warn("[qq] failed to save inbound image.");
+        }
       }
     }
     if (parts.length === 0 && fallbackText) {
       parts.push(textPart(fallbackText));
     }
     return parts;
-  }
-
-  private async downloadImageAsLocalPart(url: string): Promise<InputPart | null> {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
-      return await saveInboundImage(this.context!.craftPath, bytes, mediaType);
-    } catch (error) {
-      console.warn("[qq] failed to download image:", error instanceof Error ? error.message : String(error));
-      return null;
-    }
   }
 
   private isAtSelf(evt: OneBotMessageEvent, segments: ReturnType<typeof normalizeMessageSegments>): boolean {
