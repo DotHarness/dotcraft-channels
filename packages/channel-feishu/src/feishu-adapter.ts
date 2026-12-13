@@ -174,7 +174,7 @@ export class FeishuAdapter extends ModuleChannelAdapter<FeishuConfig> {
     super(
       "feishu",
       "dotcraft-feishu",
-      "0.2.0",
+      "0.3.0",
       ["item/reasoning/delta", "subagent/progress", "item/usage/delta", "plan/updated"],
     );
   }

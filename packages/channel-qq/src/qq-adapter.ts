@@ -126,7 +126,7 @@ export class QQAdapter extends ModuleChannelAdapter<QQConfig> {
   private selfId: string | undefined;
 
   constructor() {
-    super("qq", "dotcraft-qq", "0.2.0", [
+    super("qq", "dotcraft-qq", "0.3.0", [
       "item/reasoning/delta",
       "subagent/progress",
       "item/usage/delta",
