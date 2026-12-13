@@ -1,7 +1,3 @@
-/**
- * Weixin external channel: iLink HTTP + DotCraft WebSocket wire.
- */
-
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";

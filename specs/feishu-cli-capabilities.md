@@ -5,7 +5,7 @@
 | **Version** | 0.2.0 |
 | **Status** | Living |
 | **Date** | 2026-10-19 |
-| **Parent Specs** | [Tools Architecture](https://github.com/DotHarness/dotcraft/blob/main/specs/architecture/tools-architecture.md), [External Channel Adapter](https://github.com/DotHarness/dotcraft/blob/main/specs/protocols/external-channel-adapter.md) |
+| **Parent Specs** | [Tools Architecture](https://github.com/DotHarness/dotcraft/blob/main/specs/architecture/tools-architecture.md), [Channel Adapter](https://github.com/DotHarness/dotcraft/blob/main/specs/protocols/channel-adapter.md) |
 
 Purpose: define how the Feishu Channel exposes official Feishu/Lark cloud capabilities through a Channel-owned companion executable.
 

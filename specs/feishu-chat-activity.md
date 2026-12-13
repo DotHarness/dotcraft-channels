@@ -5,7 +5,7 @@
 | **Version** | 0.2.0 |
 | **Status** | Living |
 | **Date** | 2026-12-07 |
-| **Parent Specs** | [External Channel Adapter](https://github.com/DotHarness/dotcraft/blob/main/specs/protocols/external-channel-adapter.md) |
+| **Parent Specs** | [Channel Adapter](https://github.com/DotHarness/dotcraft/blob/main/specs/protocols/channel-adapter.md) |
 
 Purpose: define what the Feishu Channel shows in a chat around a Turn, besides the agent's own messages.
 

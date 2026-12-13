@@ -1,7 +1,7 @@
 {
   "name": "@dotcraft/channel",
   "private": true,
-  "description": "DotCraft external channel authoring and runtime APIs",
+  "description": "DotCraft channel authoring and runtime APIs",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -1,6 +1,6 @@
 # DotCraft Channels Specifications
 
-Specs for the official channel plugins in this repository. The Channel runtime, the External Channel Adapter protocol, and the AppServer contracts they build on are specified in [DotCraft](https://github.com/DotHarness/dotcraft/blob/main/specs/README.md).
+Specs for the official channel plugins in this repository. The Channel runtime, the Channel Adapter protocol, and the AppServer contracts they build on are specified in [DotCraft](https://github.com/DotHarness/dotcraft/blob/main/specs/README.md).
 
 | Topic | Owning spec |
 |---|---|
